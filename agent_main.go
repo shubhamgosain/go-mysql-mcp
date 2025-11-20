@@ -9,27 +9,9 @@ import (
 	"strings"
 )
 
-// Re-use the MCP protocol structures from main.go
-type MCPRequest struct {
-	JSONRPC string      `json:"jsonrpc"`
-	ID      interface{} `json:"id"`
-	Method  string      `json:"method"`
-	Params  interface{} `json:"params,omitempty"`
-}
+// This file is deprecated - use ./agent/main.go instead
 
-type MCPResponse struct {
-	JSONRPC string      `json:"jsonrpc"`
-	ID      interface{} `json:"id"`
-	Result  interface{} `json:"result,omitempty"`
-	Error   *MCPError   `json:"error,omitempty"`
-}
-
-type MCPError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-func main() {
+func main_old() {
 	fmt.Println("🚀 Starting MySQL AI Agent...")
 
 	// Create and initialize the agent

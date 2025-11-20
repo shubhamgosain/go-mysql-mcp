@@ -152,6 +152,67 @@ func (s *MCPServer) GetTools() []MCPTool {
 				"required": []string{"database", "query"},
 			},
 		},
+		{
+			Name:        "create_table",
+			Description: "Create a new table in the database",
+			InputSchema: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"database": map[string]interface{}{
+						"type":        "string",
+						"description": "Name of the database",
+					},
+					"table_name": map[string]interface{}{
+						"type":        "string",
+						"description": "Name of the table to create",
+					},
+					"columns": map[string]interface{}{
+						"type":        "array",
+						"description": "Array of column definitions",
+						"items": map[string]interface{}{
+							"type": "object",
+							"properties": map[string]interface{}{
+								"name": map[string]interface{}{
+									"type":        "string",
+									"description": "Column name",
+								},
+								"type": map[string]interface{}{
+									"type":        "string",
+									"description": "Column data type (e.g., VARCHAR(255), INT, TEXT, etc.)",
+								},
+								"constraints": map[string]interface{}{
+									"type":        "array",
+									"description": "Column constraints (e.g., NOT NULL, PRIMARY KEY, AUTO_INCREMENT)",
+									"items": map[string]interface{}{
+										"type": "string",
+									},
+								},
+							},
+							"required": []string{"name", "type"},
+						},
+					},
+				},
+				"required": []string{"database", "table_name", "columns"},
+			},
+		},
+		{
+			Name:        "execute_ddl",
+			Description: "Execute DDL statements (CREATE, ALTER, DROP) safely",
+			InputSchema: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"database": map[string]interface{}{
+						"type":        "string",
+						"description": "Name of the database",
+					},
+					"statement": map[string]interface{}{
+						"type":        "string",
+						"description": "DDL statement to execute (CREATE, ALTER, DROP)",
+					},
+				},
+				"required": []string{"database", "statement"},
+			},
+		},
 	}
 }
 
@@ -310,6 +371,106 @@ func (s *MCPServer) ExecuteQuery(ctx context.Context, database, query string, li
 	}, nil
 }
 
+func (s *MCPServer) CreateTable(ctx context.Context, database, tableName string, columns []interface{}) (MCPToolResult, error) {
+	// Use the specified database
+	_, err := s.mysql.db.ExecContext(ctx, fmt.Sprintf("USE `%s`", database))
+	if err != nil {
+		return MCPToolResult{IsError: true}, err
+	}
+
+	// Build CREATE TABLE statement
+	var columnDefs []string
+	for _, col := range columns {
+		colMap, ok := col.(map[string]interface{})
+		if !ok {
+			return MCPToolResult{IsError: true}, fmt.Errorf("invalid column definition")
+		}
+
+		name, ok := colMap["name"].(string)
+		if !ok {
+			return MCPToolResult{IsError: true}, fmt.Errorf("column name is required")
+		}
+
+		dataType, ok := colMap["type"].(string)
+		if !ok {
+			return MCPToolResult{IsError: true}, fmt.Errorf("column type is required")
+		}
+
+		columnDef := fmt.Sprintf("`%s` %s", name, dataType)
+
+		// Add constraints if specified
+		if constraints, exists := colMap["constraints"]; exists {
+			if constraintList, ok := constraints.([]interface{}); ok {
+				for _, constraint := range constraintList {
+					if constraintStr, ok := constraint.(string); ok {
+						columnDef += " " + constraintStr
+					}
+				}
+			}
+		}
+
+		columnDefs = append(columnDefs, columnDef)
+	}
+
+	createSQL := fmt.Sprintf("CREATE TABLE `%s` (%s)", tableName, strings.Join(columnDefs, ", "))
+
+	_, err = s.mysql.db.ExecContext(ctx, createSQL)
+	if err != nil {
+		return MCPToolResult{IsError: true}, err
+	}
+
+	result := fmt.Sprintf("✅ Table '%s' created successfully in database '%s'\n\nSQL executed: %s", tableName, database, createSQL)
+
+	return MCPToolResult{
+		Content: []MCPContent{{Type: "text", Text: result}},
+		IsError: false,
+	}, nil
+}
+
+func (s *MCPServer) ExecuteDDL(ctx context.Context, database, statement string) (MCPToolResult, error) {
+	// Security check: only allow specific DDL statements
+	statementUpper := strings.ToUpper(strings.TrimSpace(statement))
+	allowedStatements := []string{"CREATE", "ALTER", "DROP", "TRUNCATE"}
+
+	allowed := false
+	for _, allowedStmt := range allowedStatements {
+		if strings.HasPrefix(statementUpper, allowedStmt) {
+			allowed = true
+			break
+		}
+	}
+
+	if !allowed {
+		return MCPToolResult{IsError: true}, fmt.Errorf("only DDL statements (CREATE, ALTER, DROP, TRUNCATE) are allowed")
+	}
+
+	// Dangerous statement check
+	if strings.Contains(statementUpper, "DROP DATABASE") {
+		return MCPToolResult{IsError: true}, fmt.Errorf("DROP DATABASE is not allowed for safety")
+	}
+
+	// Use the specified database
+	_, err := s.mysql.db.ExecContext(ctx, fmt.Sprintf("USE `%s`", database))
+	if err != nil {
+		return MCPToolResult{IsError: true}, err
+	}
+
+	// Execute the DDL statement
+	result, err := s.mysql.db.ExecContext(ctx, statement)
+	if err != nil {
+		return MCPToolResult{IsError: true}, err
+	}
+
+	rowsAffected, _ := result.RowsAffected()
+
+	responseText := fmt.Sprintf("✅ DDL statement executed successfully\n\nSQL: %s\nRows affected: %d", statement, rowsAffected)
+
+	return MCPToolResult{
+		Content: []MCPContent{{Type: "text", Text: responseText}},
+		IsError: false,
+	}, nil
+}
+
 func (s *MCPServer) HandleToolCall(ctx context.Context, call MCPToolCall) (MCPToolResult, error) {
 	switch call.Name {
 	case "list_databases":
@@ -344,6 +505,30 @@ func (s *MCPServer) HandleToolCall(ctx context.Context, call MCPToolCall) (MCPTo
 			limit = int(l)
 		}
 		return s.ExecuteQuery(ctx, database, query, limit)
+	case "create_table":
+		database, ok := call.Arguments["database"].(string)
+		if !ok {
+			return MCPToolResult{IsError: true}, fmt.Errorf("database parameter is required")
+		}
+		tableName, ok := call.Arguments["table_name"].(string)
+		if !ok {
+			return MCPToolResult{IsError: true}, fmt.Errorf("table_name parameter is required")
+		}
+		columns, ok := call.Arguments["columns"].([]interface{})
+		if !ok {
+			return MCPToolResult{IsError: true}, fmt.Errorf("columns parameter is required")
+		}
+		return s.CreateTable(ctx, database, tableName, columns)
+	case "execute_ddl":
+		database, ok := call.Arguments["database"].(string)
+		if !ok {
+			return MCPToolResult{IsError: true}, fmt.Errorf("database parameter is required")
+		}
+		statement, ok := call.Arguments["statement"].(string)
+		if !ok {
+			return MCPToolResult{IsError: true}, fmt.Errorf("statement parameter is required")
+		}
+		return s.ExecuteDDL(ctx, database, statement)
 	default:
 		return MCPToolResult{IsError: true}, fmt.Errorf("unknown tool: %s", call.Name)
 	}
