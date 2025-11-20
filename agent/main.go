@@ -673,57 +673,43 @@ func (a *MySQLAgent) processQueryWithOllama(ctx context.Context, userQuery strin
 	dbContext := a.buildDatabaseContext()
 
 	// Enhanced prompt that allows for much more flexible responses
-	prompt := fmt.Sprintf(`You are an expert MySQL database assistant with deep knowledge of SQL and database operations. You can help users with ANY database-related question or task.
+	prompt := fmt.Sprintf(`You are an expert MySQL database assistant. You MUST respond ONLY with action commands in the exact format specified.
 
 CURRENT DATABASE CONTEXT:
 %s
 
 USER QUERY: "%s"
 
-INSTRUCTIONS:
-1. Analyze the user's query carefully
-2. If it's a standard database operation, respond with the appropriate action format below
-3. If it's a complex question, educational query, or requires explanation, respond with "EXPLAIN:" followed by your detailed answer
-4. If it requires a custom SQL query, use EXECUTE_QUERY with the appropriate SQL
-5. Always prioritize being helpful and informative
+**CRITICAL: Your response must start with ONE of these action keywords:**
 
-STANDARD ACTION FORMATS:
-- LIST_DATABASES
-- LIST_TABLES:<database_name>
-- DESCRIBE_TABLE:<database_name>.<table_name>
-- EXECUTE_QUERY:<database_name>:<sql_query>
-- COUNT_RECORDS:<database_name>.<table_name>
-- CREATE_TABLE:<database_name>:<table_name>:<column_definitions_json>
-- CREATE_TABLE_SQL:<database_name>:<create_table_sql_statement>
-- EXECUTE_DDL:<database_name>:<ddl_statement>
-- EXPLAIN:<your_detailed_explanation_or_answer>
+LIST_DATABASES
+LIST_TABLES:<database_name>
+DESCRIBE_TABLE:<database_name>.<table_name>
+EXECUTE_QUERY:<database_name>:<sql_query>
+COUNT_RECORDS:<database_name>.<table_name>
+CREATE_TABLE_SQL:<database_name>:<full_create_table_statement>
+EXECUTE_DDL:<database_name>:<ddl_statement>
+EXPLAIN:<explanation_text>
 
-CAPABILITIES:
-- Generate any SQL query (SELECT, complex JOINs, aggregations, etc.)
-- CREATE, ALTER, DROP tables and other DDL operations
-- Explain database concepts, best practices, optimization
-- Help with schema design questions
-- Troubleshoot SQL issues
-- Provide tutorials and examples
-- Answer theoretical database questions
+**EXAMPLES:**
 
-SPECIAL INSTRUCTIONS FOR TABLE CREATION:
-- For "create table" requests, prefer CREATE_TABLE_SQL with full CREATE TABLE statement
-- Alternative: use CREATE_TABLE format with JSON column definitions
-- For other DDL like ALTER/DROP, use EXECUTE_DDL format
-- CREATE_TABLE_SQL example: CREATE_TABLE_SQL:mydb:CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL)
-- Column JSON format: [{"name":"id","type":"INT","constraints":["AUTO_INCREMENT","PRIMARY KEY"]},{"name":"name","type":"VARCHAR(255)","constraints":["NOT NULL"]}]
+User asks: "create a users table with id and name"
+Your response: CREATE_TABLE_SQL:test_db:CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL)
 
-Be creative and helpful! You can handle questions about:
-- SQL syntax and examples
-- Database design principles
-- Performance optimization
-- Data analysis and reporting
-- Specific MySQL features
-- Best practices and recommendations
-- Any database-related educational content
+User asks: "show all databases"
+Your response: LIST_DATABASES
 
-Choose the most appropriate response based on the user's intent.`, dbContext, userQuery)
+User asks: "what are indexes?"
+Your response: EXPLAIN:Indexes are database structures that improve query performance by creating pointers to data...
+
+**RULES:**
+1. NO markdown formatting
+2. NO extra text before or after the action
+3. For CREATE TABLE, always use CREATE_TABLE_SQL format
+4. Start response with the exact action keyword
+5. Use the first non-system database if no database is specified
+
+Choose the appropriate action now:`, dbContext, userQuery)
 
 	aiResponse, err := a.callOllama(prompt)
 	if err != nil {
@@ -731,12 +717,19 @@ Choose the most appropriate response based on the user's intent.`, dbContext, us
 		return a.fallbackPatternMatching(ctx, userQuery)
 	}
 
+	log.Printf("🤖 AI Response: %s", aiResponse)
 	return a.executeEnhancedAIResponse(aiResponse)
 }
 
 // Execute the enhanced AI response - handles both actions and explanations
 func (a *MySQLAgent) executeEnhancedAIResponse(aiResponse string) (*AgentResponse, error) {
 	aiResponse = strings.TrimSpace(aiResponse)
+	
+	previewLen := 100
+	if len(aiResponse) < previewLen {
+		previewLen = len(aiResponse)
+	}
+	log.Printf("📝 Executing AI response (first %d chars): %s", previewLen, aiResponse[:previewLen])
 
 	// Handle explanatory responses (educational content, help, etc.)
 	if strings.HasPrefix(aiResponse, "EXPLAIN:") {
