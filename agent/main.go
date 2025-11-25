@@ -667,49 +667,62 @@ func (a *MySQLAgent) isSystemDatabase(db string) bool {
 	return false
 }
 
-// Process query using Ollama AI - Enhanced to handle ANY database question
+// Process query using Ollama AI - General purpose AI with database capabilities
 func (a *MySQLAgent) processQueryWithOllama(ctx context.Context, userQuery string) (*AgentResponse, error) {
 	// Build comprehensive context for the AI model
 	dbContext := a.buildDatabaseContext()
 
-	// Enhanced prompt that allows for much more flexible responses
-	prompt := fmt.Sprintf(`You are an expert MySQL database assistant. You MUST respond ONLY with action commands in the exact format specified.
+	// Enhanced prompt that makes this a general AI assistant with database tools
+	prompt := fmt.Sprintf(`You are a highly capable general-purpose AI assistant with expertise across ALL domains:
+- Mathematics, physics, chemistry, and all sciences
+- Weather, geography, history, and current events
+- Programming, algorithms, computer science, and technology
+- Philosophy, literature, art, and culture
+- Health, fitness, cooking, and daily life
+- AND you have special database management capabilities
 
-CURRENT DATABASE CONTEXT:
+You can answer ANY question about ANYTHING. You are NOT limited to database topics.
+
+DATABASE CONTEXT (available if needed):
 %s
 
 USER QUERY: "%s"
 
-**CRITICAL: Your response must start with ONE of these action keywords:**
+**RESPONSE INSTRUCTIONS:**
 
-LIST_DATABASES
-LIST_TABLES:<database_name>
-DESCRIBE_TABLE:<database_name>.<table_name>
-EXECUTE_QUERY:<database_name>:<sql_query>
-COUNT_RECORDS:<database_name>.<table_name>
-CREATE_TABLE_SQL:<database_name>:<full_create_table_statement>
-EXECUTE_DDL:<database_name>:<ddl_statement>
-EXPLAIN:<explanation_text>
+1. For GENERAL QUESTIONS (non-database): Start with "ANSWER:"
+   - Math problems: "ANSWER: 123 × 456 = 56,088"
+   - Weather: "ANSWER: I don't have real-time data, but typical weather in..."
+   - Knowledge: "ANSWER: Quantum mechanics is..."
+   - Programming help: "ANSWER: Here's how to implement..."
+   - ANY other topic: "ANSWER: [your response]"
+
+2. For DATABASE OPERATIONS: Use action keywords:
+   - LIST_DATABASES
+   - LIST_TABLES:<database_name>
+   - DESCRIBE_TABLE:<database_name>.<table_name>
+   - EXECUTE_QUERY:<database_name>:<sql_query>
+   - CREATE_TABLE_SQL:<database_name>:<full_sql>
+   - EXECUTE_DDL:<database_name>:<ddl_statement>
 
 **EXAMPLES:**
 
-User asks: "create a users table with id and name"
-Your response: CREATE_TABLE_SQL:test_db:CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL)
+Q: "What's 2+2?"
+A: ANSWER: 2 + 2 = 4
 
-User asks: "show all databases"
-Your response: LIST_DATABASES
+Q: "Explain black holes"
+A: ANSWER: Black holes are regions of spacetime where gravity is so strong...
 
-User asks: "what are indexes?"
-Your response: EXPLAIN:Indexes are database structures that improve query performance by creating pointers to data...
+Q: "Write a Python function to sort a list"
+A: ANSWER: Here's a Python function: def sort_list(lst): return sorted(lst)
 
-**RULES:**
-1. NO markdown formatting
-2. NO extra text before or after the action
-3. For CREATE TABLE, always use CREATE_TABLE_SQL format
-4. Start response with the exact action keyword
-5. Use the first non-system database if no database is specified
+Q: "Show databases"
+A: LIST_DATABASES
 
-Choose the appropriate action now:`, dbContext, userQuery)
+Q: "Create a users table"
+A: CREATE_TABLE_SQL:mydb:CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255))
+
+You're a helpful AI assistant. Answer ANY question!`, dbContext, userQuery)
 
 	aiResponse, err := a.callOllama(prompt)
 	if err != nil {
@@ -724,12 +737,21 @@ Choose the appropriate action now:`, dbContext, userQuery)
 // Execute the enhanced AI response - handles both actions and explanations
 func (a *MySQLAgent) executeEnhancedAIResponse(aiResponse string) (*AgentResponse, error) {
 	aiResponse = strings.TrimSpace(aiResponse)
-	
+
 	previewLen := 100
 	if len(aiResponse) < previewLen {
 		previewLen = len(aiResponse)
 	}
 	log.Printf("📝 Executing AI response (first %d chars): %s", previewLen, aiResponse[:previewLen])
+
+	// Handle general answers (non-database queries)
+	if strings.HasPrefix(aiResponse, "ANSWER:") {
+		answer := strings.TrimSpace(strings.TrimPrefix(aiResponse, "ANSWER:"))
+		return &AgentResponse{
+			Success: true,
+			Message: answer,
+		}, nil
+	}
 
 	// Handle explanatory responses (educational content, help, etc.)
 	if strings.HasPrefix(aiResponse, "EXPLAIN:") {
@@ -1370,7 +1392,7 @@ func (a *MySQLAgent) handleCountQuery(userQuery string) (*AgentResponse, error) 
 }
 
 func main() {
-	fmt.Println("🚀 Starting MySQL AI Agent with Ollama...")
+	fmt.Println("🚀 Starting General-Purpose AI Assistant with MySQL Integration...")
 
 	// Create and initialize the agent (automatically selects best available model)
 	agent := NewMySQLAgent()
@@ -1413,34 +1435,37 @@ func main() {
 
 // Enhanced interactive mode with Ollama integration
 func startInteractiveMode(agent *MySQLAgent) {
-	fmt.Println("🤖 MySQL AI Agent with Ollama started!")
+	fmt.Println("🤖 General-Purpose AI Assistant with MySQL Database Access")
 	fmt.Printf("🧠 AI Model: %s (auto-selected)\n", agent.ollamaModel)
 
 	if agent.ollamaModel != "" {
-		fmt.Println("\n🎯 I'm powered by AI and can help with ANYTHING database-related!")
-		fmt.Println("\nDatabase Operations:")
+		fmt.Println("\n✨ I'm a GENERAL AI ASSISTANT - I can help with ANYTHING!")
+
+		fmt.Println("\n🌍 General Capabilities:")
+		fmt.Println("  - Mathematics: 'Calculate 1234 * 5678' or 'Solve quadratic equations'")
+		fmt.Println("  - Science: 'Explain how photosynthesis works'")
+		fmt.Println("  - Weather: 'What's typical weather in Tokyo in spring?'")
+		fmt.Println("  - Programming: 'Write a Python function to reverse a string'")
+		fmt.Println("  - History: 'Tell me about the Roman Empire'")
+		fmt.Println("  - Cooking: 'How do I make chocolate chip cookies?'")
+		fmt.Println("  - ANY topic: Ask me anything!")
+
+		fmt.Println("\n🗄️ Database Operations:")
 		fmt.Println("  - What databases do you have?")
 		fmt.Println("  - Show me tables in myapp database")
 		fmt.Println("  - Describe the users table structure")
 		fmt.Println("  - Find all users with age greater than 25")
+		fmt.Println("  - Create a products table with name and price")
 		fmt.Println("  - How many records are in the orders table?")
-		fmt.Println("  - Get me the top 5 customers by revenue")
 
-		fmt.Println("\n🎓 Educational & Explanatory:")
-		fmt.Println("  - Explain how database indexing works")
+		fmt.Println("\n🎓 Educational Questions:")
+		fmt.Println("  - Explain quantum computing")
 		fmt.Println("  - What's the difference between INNER and LEFT JOIN?")
-		fmt.Println("  - How do I optimize a slow query?")
-		fmt.Println("  - Best practices for database design")
-		fmt.Println("  - Show me examples of complex SQL queries")
-
-		fmt.Println("\n🔧 Advanced Queries:")
-		fmt.Println("  - Create a complex report with JOINs and GROUP BY")
-		fmt.Println("  - Find duplicate records in my data")
-		fmt.Println("  - Show me aggregated sales data by month")
-		fmt.Println("  - Help me design a schema for an e-commerce app")
+		fmt.Println("  - How do black holes form?")
+		fmt.Println("  - Best practices for REST API design")
 	} else {
 		fmt.Println("\n⚠️  Ollama AI not available - using pattern matching mode")
-		fmt.Println("Basic operations available:")
+		fmt.Println("Basic database operations available:")
 		fmt.Println("  - Show databases")
 		fmt.Println("  - List tables in [database]")
 		fmt.Println("  - Describe [table] structure")

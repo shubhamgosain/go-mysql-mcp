@@ -244,25 +244,55 @@ func (s *MCPServer) ListDatabases(ctx context.Context) (MCPToolResult, error) {
 }
 
 func (s *MCPServer) ListTables(ctx context.Context, database string) (MCPToolResult, error) {
-	query := fmt.Sprintf("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '%s'", database)
-	rows, err := s.mysql.db.QueryContext(ctx, query)
-	if err != nil {
-		return MCPToolResult{IsError: true}, err
+	// Sanitize database identifier (remove backticks, semicolons, whitespace)
+	sanitizedDB := sanitizeIdentifier(database)
+	if sanitizedDB == "" {
+		return MCPToolResult{IsError: true}, fmt.Errorf("invalid or empty database name")
 	}
-	defer rows.Close()
+
+	// Switch to the target database to avoid case / collation surprises
+	if _, err := s.mysql.db.ExecContext(ctx, fmt.Sprintf("USE `%s`", sanitizedDB)); err != nil {
+		return MCPToolResult{IsError: true}, fmt.Errorf("failed to select database '%s': %w", sanitizedDB, err)
+	}
+
+	// Primary approach: SHOW TABLES (works even if information_schema filtering had issues)
+	showRows, err := s.mysql.db.QueryContext(ctx, "SHOW TABLES")
+	if err != nil {
+		return MCPToolResult{IsError: true}, fmt.Errorf("SHOW TABLES failed for '%s': %w", sanitizedDB, err)
+	}
+	defer showRows.Close()
 
 	var tables []string
-	for rows.Next() {
+	for showRows.Next() {
 		var table string
-		if err := rows.Scan(&table); err != nil {
+		if err := showRows.Scan(&table); err != nil {
 			return MCPToolResult{IsError: true}, err
 		}
 		tables = append(tables, table)
 	}
 
-	result := fmt.Sprintf("Tables in database '%s': %d\n\n", database, len(tables))
+	// Fallback: if no tables found, also try information_schema (could be empty legitimately)
+	if len(tables) == 0 {
+		query := fmt.Sprintf("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '%s'", sanitizedDB)
+		infoRows, err := s.mysql.db.QueryContext(ctx, query)
+		if err == nil {
+			defer infoRows.Close()
+			for infoRows.Next() {
+				var table string
+				if err := infoRows.Scan(&table); err == nil {
+					// Avoid duplicates, though list is empty here
+					tables = append(tables, table)
+				}
+			}
+		}
+	}
+
+	result := fmt.Sprintf("Tables in database '%s': %d\n\n", sanitizedDB, len(tables))
 	for i, table := range tables {
 		result += fmt.Sprintf("%d. %s\n", i+1, table)
+	}
+	if len(tables) == 0 {
+		result += "(No tables found or user has insufficient privileges)\n"
 	}
 
 	return MCPToolResult{
@@ -586,6 +616,24 @@ func nullStringToString(ns sql.NullString) string {
 		return ns.String
 	}
 	return "NULL"
+}
+
+// sanitizeIdentifier removes characters that could interfere with schema lookups
+// and constrains the identifier to a safe subset (alphanumeric + underscore + dash).
+func sanitizeIdentifier(id string) string {
+	id = strings.TrimSpace(id)
+	id = strings.Trim(id, "`")
+	id = strings.TrimSuffix(id, ";")
+	// Replace spaces with underscore for safety (SHOW DATABASES never returns spaces normally)
+	id = strings.ReplaceAll(id, " ", "_")
+	// Allow only [A-Za-z0-9_-.]
+	filtered := make([]rune, 0, len(id))
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.' {
+			filtered = append(filtered, r)
+		}
+	}
+	return string(filtered)
 }
 
 func main() {
